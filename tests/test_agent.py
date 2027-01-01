@@ -1,5 +1,7 @@
 """The model is scripted here: we're testing what the agent can and can't do,
 not how well it talks."""
+import re
+import zlib
 from datetime import datetime
 
 import pytest
@@ -8,6 +10,7 @@ from langchain_core.messages import AIMessage
 from langgraph.types import Command
 
 from agent.graph import build_agent
+from agent.rules import RuleSearch
 from agent.tools import make_tools
 from bank import db
 
@@ -17,6 +20,22 @@ CONFIG = {"configurable": {"thread_id": "test"}}
 class Scripted(GenericFakeChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
+
+
+class WordCounts:
+    """Stand-in for real embeddings: texts sharing words end up close."""
+
+    def embed_query(self, text):
+        vector = [0.01] * 512
+        for word in re.findall(r"\w{4,}", text.lower()):
+            vector[zlib.crc32(word[:5].encode()) % 512] += 1
+        return vector
+
+    def embed_documents(self, texts):
+        return [self.embed_query(t) for t in texts]
+
+
+RULES = RuleSearch(WordCounts())
 
 
 def call(name, **args):
@@ -40,7 +59,7 @@ def card_status(path, customer):
 @pytest.mark.parametrize("answer, status", [(True, "blocked"), (False, "active")])
 def test_card_is_blocked_only_if_customer_agrees(path, answer, status):
     model = Scripted(messages=iter([call("block_card", charge_id=9), AIMessage("ok")]))
-    agent = build_agent(1, model, path)
+    agent = build_agent(1, model, RULES, path)
 
     out = agent.invoke({"messages": [("user", "kartım çalındı")]}, CONFIG)
     assert out["__interrupt__"]
@@ -53,7 +72,7 @@ def test_card_is_blocked_only_if_customer_agrees(path, answer, status):
 def test_cannot_touch_another_customer(path):
     # charge 18 belongs to customer 2
     model = Scripted(messages=iter([call("block_card", charge_id=18), AIMessage("ok")]))
-    out = build_agent(1, model, path).invoke({"messages": [("user", "18 nolu işlem")]}, CONFIG)
+    out = build_agent(1, model, RULES, path).invoke({"messages": [("user", "18 nolu işlem")]}, CONFIG)
     assert out["messages"][-2].content == "charge not found"
     assert card_status(path, 2) == "active"
 
@@ -61,11 +80,31 @@ def test_cannot_touch_another_customer(path):
 def test_find_then_check(path):
     model = Scripted(messages=iter([
         call("find_charges", amount_tl=4200), call("check_charge", charge_id=9), AIMessage("ok")]))
-    out = build_agent(1, model, path).invoke({"messages": [("user", "4200 lira")]}, CONFIG)
+    out = build_agent(1, model, RULES, path).invoke({"messages": [("user", "4200 lira")]}, CONFIG)
     found, checked = [m.content for m in out["messages"] if m.type == "tool"]
     assert "LUXE-GADGETS.SHOP" in found
     assert "likely_valid" in checked
 
 
 def test_no_tool_moves_money(path):
-    assert {t.name for t in make_tools(1, path)} == {"find_charges", "check_charge", "block_card"}
+    assert {t.name for t in make_tools(1, RULES, path)} == {
+        "find_charges", "check_charge", "search_rules", "open_case", "block_card"}
+
+
+def test_case_gets_saved_with_its_rule(path):
+    model = Scripted(messages=iter([
+        call("open_case", charge_id=9, statement="ben yapmadım", rule_sections=["4"]), AIMessage("ok")]))
+    out = build_agent(1, model, RULES, path).invoke({"messages": [("user", "itiraz")]}, CONFIG)
+    assert out["messages"][-2].content == "case number 1"
+
+
+def test_made_up_rule_is_refused(path):
+    model = Scripted(messages=iter([
+        call("open_case", charge_id=9, statement="ben yapmadım", rule_sections=["42"]), AIMessage("ok")]))
+    out = build_agent(1, model, RULES, path).invoke({"messages": [("user", "itiraz")]}, CONFIG)
+    assert out["messages"][-2].content == "no such rule section: 42"
+
+
+def test_rule_search_finds_the_right_section():
+    assert RULES.search("3D Secure SMS kodu onaylanan işlem")[0]["section"] == "3"
+    assert len(RULES.numbers) == 9

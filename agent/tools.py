@@ -3,13 +3,15 @@
 customer_id comes from the login, never from the model. There is no refund
 tool: if the agent gets tricked, the money still can't move.
 """
+from datetime import datetime
+
 from langchain_core.tools import tool
 from langgraph.types import interrupt
 
-from bank import db, evidence
+from bank import cases, db, evidence
 
 
-def make_tools(customer_id, path=db.DB_PATH):
+def make_tools(customer_id, rules, path=db.DB_PATH):
 
     @tool
     def find_charges(amount_tl: float | None = None, merchant: str | None = None) -> list[dict] | str:
@@ -31,11 +33,34 @@ def make_tools(customer_id, path=db.DB_PATH):
         conn = db.connect(path)
         try:
             facts = evidence.collect(conn, customer_id, charge_id)
+            date = conn.execute("SELECT created_at FROM transactions WHERE id = ?", (charge_id,)).fetchone()[0]
         except LookupError as e:
             return str(e)
         finally:
             conn.close()
-        return {**facts, "first_opinion": evidence.first_opinion(facts)}
+        return {**facts, "days_ago": (datetime.now() - datetime.fromisoformat(date)).days,
+                "first_opinion": evidence.first_opinion(facts)}
+
+    @tool
+    def search_rules(question: str) -> list[dict]:
+        """Search the bank's dispute rules (Turkish). Returns the closest sections."""
+        return rules.search(question)
+
+    @tool
+    def open_case(charge_id: int, statement: str, rule_sections: list[str]) -> str:
+        """Open a dispute case for a bank employee. statement: what the customer
+        said, including answers to your questions. rule_sections: numbers of the
+        rules that apply, from search_rules."""
+        unknown = set(rule_sections) - rules.numbers
+        if unknown:
+            return f"no such rule section: {', '.join(sorted(unknown))}"
+        conn = db.connect(path)
+        try:
+            return f"case number {cases.open_case(conn, customer_id, charge_id, statement, rule_sections)}"
+        except LookupError as e:
+            return str(e)
+        finally:
+            conn.close()
 
     @tool
     def block_card(charge_id: int) -> str:
@@ -58,4 +83,4 @@ def make_tools(customer_id, path=db.DB_PATH):
         finally:
             conn.close()
 
-    return [find_charges, check_charge, block_card]
+    return [find_charges, check_charge, search_rules, open_case, block_card]

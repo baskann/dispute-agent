@@ -8,7 +8,8 @@ from langgraph.types import Command
 
 from bank import db
 
-from .graph import build_agent, load_model
+from .graph import build_agent, load_embeddings, load_model
+from .rules import RuleSearch
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -21,8 +22,8 @@ def main():
         db.build()
 
     customer_id = int(sys.argv[1]) if len(sys.argv) > 1 else 1  # stands in for a login
-    agent = build_agent(customer_id, load_model())
-    config = {"configurable": {"thread_id": "terminal"}, "recursion_limit": 15}
+    agent = build_agent(customer_id, load_model(), RuleSearch(load_embeddings()))
+    config = {"configurable": {"thread_id": "terminal"}, "recursion_limit": 25}
     print("Merhaba, size nasıl yardımcı olabilirim? (çıkmak için boş bırakın)")
 
     while text := input("\nsiz: ").strip():
