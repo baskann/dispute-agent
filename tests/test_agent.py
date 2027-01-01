@@ -107,4 +107,19 @@ def test_made_up_rule_is_refused(path):
 
 def test_rule_search_finds_the_right_section():
     assert RULES.search("3D Secure SMS kodu onaylanan işlem")[0]["section"] == "3"
-    assert len(RULES.numbers) == 9
+    assert len(RULES.sections) == 9
+
+
+def test_sms_code_rule_cannot_be_skipped(path):
+    # a real run cited sections 1 and 6 here and never asked about the code
+    model = Scripted(messages=iter([
+        call("check_charge", charge_id=27),
+        call("open_case", charge_id=27, statement="ben yapmadım", rule_sections=["1", "6"]),
+        AIMessage("ok")]))
+    out = build_agent(3, model, RULES, path).invoke({"messages": [("user", "itiraz")]}, CONFIG)
+    checked = next(m.content for m in out["messages"] if m.type == "tool")
+    assert "SMS koduyla" in checked
+
+    conn = db.connect(path)
+    assert conn.execute("SELECT rules FROM cases").fetchone()[0] == '["1", "3", "6"]'
+    conn.close()

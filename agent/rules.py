@@ -7,6 +7,9 @@ from qdrant_client.models import Distance, PointStruct, VectorParams
 
 RULES = Path(__file__).resolve().parent.parent / "rules" / "card_disputes.md"
 
+# how the payment was approved -> the section that always applies
+SECTION_FOR = {"chip_pin": "2", "3ds": "3", "none": "4", "contactless": "5"}
+
 
 def load_sections(path=RULES):
     parts = re.split(r"^## (\d+)\. ", path.read_text(encoding="utf-8"), flags=re.M)[1:]
@@ -23,12 +26,15 @@ class RuleSearch:
     def __init__(self, embeddings):
         self.embeddings = embeddings
         sections = load_sections()
-        self.numbers = {s["section"] for s in sections}
+        self.sections = {s["section"]: s for s in sections}
         vectors = embeddings.embed_documents([f"{s['title']}\n{s['text']}" for s in sections])
         self.db = QdrantClient(":memory:")
         self.db.create_collection("rules", VectorParams(size=len(vectors[0]), distance=Distance.COSINE))
         self.db.upsert("rules", [PointStruct(id=i, vector=v, payload=s)
                                  for i, (v, s) in enumerate(zip(vectors, sections, strict=True))])
+
+    def for_payment(self, auth):
+        return self.sections[SECTION_FOR[auth]]
 
     def search(self, question, limit=3):
         hits = self.db.query_points("rules", query=self.embeddings.embed_query(question), limit=limit)

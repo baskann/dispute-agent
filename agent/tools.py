@@ -28,8 +28,8 @@ def make_tools(customer_id, rules, path=db.DB_PATH):
 
     @tool
     def check_charge(charge_id: int) -> dict | str:
-        """Evidence and first opinion for one charge. Call it once you know
-        which charge the customer means."""
+        """Evidence, first opinion and the rule that applies to this kind of
+        payment. Call it once you know which charge the customer means."""
         conn = db.connect(path)
         try:
             facts = evidence.collect(conn, customer_id, charge_id)
@@ -39,7 +39,7 @@ def make_tools(customer_id, rules, path=db.DB_PATH):
         finally:
             conn.close()
         return {**facts, "days_ago": (datetime.now() - datetime.fromisoformat(date)).days,
-                "first_opinion": evidence.first_opinion(facts)}
+                "first_opinion": evidence.first_opinion(facts), "rule": rules.for_payment(facts["auth"])}
 
     @tool
     def search_rules(question: str) -> list[dict]:
@@ -49,14 +49,16 @@ def make_tools(customer_id, rules, path=db.DB_PATH):
     @tool
     def open_case(charge_id: int, statement: str, rule_sections: list[str]) -> str:
         """Open a dispute case for a bank employee. statement: what the customer
-        said, including answers to your questions. rule_sections: numbers of the
-        rules that apply, from search_rules."""
-        unknown = set(rule_sections) - rules.numbers
+        said, including answers to your questions. rule_sections: numbers of any
+        other rules you used. The one for this kind of payment is always added."""
+        unknown = set(rule_sections) - rules.sections.keys()
         if unknown:
             return f"no such rule section: {', '.join(sorted(unknown))}"
         conn = db.connect(path)
         try:
-            return f"case number {cases.open_case(conn, customer_id, charge_id, statement, rule_sections)}"
+            auth = evidence.collect(conn, customer_id, charge_id)["auth"]
+            sections = sorted({*rule_sections, rules.for_payment(auth)["section"]})
+            return f"case number {cases.open_case(conn, customer_id, charge_id, statement, sections)}"
         except LookupError as e:
             return str(e)
         finally:
