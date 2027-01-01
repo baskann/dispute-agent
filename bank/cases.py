@@ -1,0 +1,33 @@
+"""Dispute cases waiting for a bank employee. `python -m bank.cases` lists them."""
+import json
+
+from . import db, evidence
+
+
+def open_case(conn, customer_id, charge_id, statement, rules):
+    """Returns the case number. Asking twice gives back the same case."""
+    facts = evidence.collect(conn, customer_id, charge_id)  # also checks whose charge it is
+    conn.execute(
+        """INSERT INTO cases (charge_id, statement, evidence, first_opinion, rules)
+           VALUES (?, ?, ?, ?, ?) ON CONFLICT (charge_id) DO NOTHING""",
+        (charge_id, statement, json.dumps(facts), evidence.first_opinion(facts), json.dumps(rules)))
+    conn.commit()
+    return conn.execute("SELECT id FROM cases WHERE charge_id = ?", (charge_id,)).fetchone()["id"]
+
+
+if __name__ == "__main__":
+    conn = db.connect()
+    rows = conn.execute("""
+        SELECT k.*, t.amount, t.merchant, u.name FROM cases k
+        JOIN transactions t ON t.id = k.charge_id
+        JOIN cards c ON c.id = t.card_id
+        JOIN customers u ON u.id = c.customer_id
+        ORDER BY k.id""").fetchall()
+    for r in rows:
+        print(f"#{r['id']} {r['name']}, {r['merchant']}, {r['amount'] / 100:.2f} TL [{r['status']}]")
+        print(f"   customer: {r['statement']}")
+        print(f"   evidence: {r['evidence']}")
+        print(f"   first opinion: {r['first_opinion']}, rules: {', '.join(json.loads(r['rules'])) or '-'}")
+    if not rows:
+        print("no cases")
+    conn.close()

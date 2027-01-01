@@ -26,6 +26,16 @@ CREATE TABLE transactions (
     auth       TEXT NOT NULL CHECK (auth IN ('chip_pin', '3ds', 'contactless', 'none')),
     created_at TEXT NOT NULL
 );
+CREATE TABLE cases (
+    id            INTEGER PRIMARY KEY,
+    charge_id     INTEGER NOT NULL UNIQUE REFERENCES transactions(id),
+    statement     TEXT NOT NULL,
+    evidence      TEXT NOT NULL,  -- json
+    first_opinion TEXT NOT NULL,
+    rules         TEXT NOT NULL,  -- json list of section numbers
+    status        TEXT NOT NULL DEFAULT 'waiting' CHECK (status IN ('waiting', 'accepted', 'rejected')),
+    created_at    TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 """
 
 CUSTOMERS = [(1, "Deniz Örnek", "1824"), (2, "Elif Deneme", "2615"), (3, "Mert Kurgu", "4741")]
