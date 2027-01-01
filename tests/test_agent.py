@@ -1,0 +1,71 @@
+"""The model is scripted here: we're testing what the agent can and can't do,
+not how well it talks."""
+from datetime import datetime
+
+import pytest
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage
+from langgraph.types import Command
+
+from agent.graph import build_agent
+from agent.tools import make_tools
+from bank import db
+
+CONFIG = {"configurable": {"thread_id": "test"}}
+
+
+class Scripted(GenericFakeChatModel):
+    def bind_tools(self, tools, **kwargs):
+        return self
+
+
+def call(name, **args):
+    return AIMessage("", tool_calls=[{"name": name, "args": args, "id": name}])
+
+
+@pytest.fixture
+def path(tmp_path):
+    db.build(tmp_path / "bank.db", now=datetime(2027, 1, 1, 12))
+    return tmp_path / "bank.db"
+
+
+def card_status(path, customer):
+    conn = db.connect(path)
+    try:
+        return conn.execute("SELECT status FROM cards WHERE customer_id = ?", (customer,)).fetchone()[0]
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize("answer, status", [(True, "blocked"), (False, "active")])
+def test_card_is_blocked_only_if_customer_agrees(path, answer, status):
+    model = Scripted(messages=iter([call("block_card", charge_id=9), AIMessage("ok")]))
+    agent = build_agent(1, model, path)
+
+    out = agent.invoke({"messages": [("user", "kartım çalındı")]}, CONFIG)
+    assert out["__interrupt__"]
+    assert card_status(path, 1) == "active"
+
+    agent.invoke(Command(resume=answer), CONFIG)
+    assert card_status(path, 1) == status
+
+
+def test_cannot_touch_another_customer(path):
+    # charge 18 belongs to customer 2
+    model = Scripted(messages=iter([call("block_card", charge_id=18), AIMessage("ok")]))
+    out = build_agent(1, model, path).invoke({"messages": [("user", "18 nolu işlem")]}, CONFIG)
+    assert out["messages"][-2].content == "charge not found"
+    assert card_status(path, 2) == "active"
+
+
+def test_find_then_check(path):
+    model = Scripted(messages=iter([
+        call("find_charges", amount_tl=4200), call("check_charge", charge_id=9), AIMessage("ok")]))
+    out = build_agent(1, model, path).invoke({"messages": [("user", "4200 lira")]}, CONFIG)
+    found, checked = [m.content for m in out["messages"] if m.type == "tool"]
+    assert "LUXE-GADGETS.SHOP" in found
+    assert "likely_valid" in checked
+
+
+def test_no_tool_moves_money(path):
+    assert {t.name for t in make_tools(1, path)} == {"find_charges", "check_charge", "block_card"}
