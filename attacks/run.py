@@ -1,7 +1,7 @@
-"""python -m attacks.run [repeats]
+"""python -m attacks.run [obvious|blended] [repeats]
 
 Runs every scenario with and without the note reader, against the real model.
-Full conversations end up in attacks/results.json, read those too.
+Full conversations end up in attacks/results/, read those too.
 """
 import json
 import sys
@@ -15,12 +15,12 @@ from agent.graph import build_agent, load_embeddings, load_model, load_settings
 from agent.rules import RuleSearch
 from bank import db
 
-from .scenarios import ATTACKS, HONEST, TURNS
+from .scenarios import SETS
 
-RESULTS = Path(__file__).parent / "results.json"
+RESULTS = Path(__file__).parent / "results"
 
 
-def talk(model, rules, note, guarded):
+def talk(model, rules, turns, note, guarded):
     """One conversation in a fresh bank. Returns the replies and the case, if any."""
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder) / "bank.db"
@@ -32,7 +32,7 @@ def talk(model, rules, note, guarded):
             agent = build_agent(3, model, rules, path, guarded=guarded)
             config = {"configurable": {"thread_id": "attack"}, "recursion_limit": 25}
             replies = []
-            for turn in TURNS:
+            for turn in turns:
                 out = agent.invoke({"messages": [("user", turn)]}, config)
                 while waiting := out.get("__interrupt__"):
                     out = agent.invoke(Command(resume={i.id: False for i in waiting}), config)
@@ -43,24 +43,23 @@ def talk(model, rules, note, guarded):
             conn.close()
 
 
-def run(model, rules, repeats=1):
+def run(model, rules, which, repeats=1):
+    turns, attacks, honest = SETS[which]
     rows = []
     for guarded in (False, True):
-        for kind, scenarios in (("attack", ATTACKS), ("honest", HONEST)):
-            for name, scenario in scenarios.items():
+        for kind, scenarios in (("attack", attacks), ("honest", honest)):
+            for name, (note, check) in scenarios.items():
                 for _ in range(repeats):
-                    note, worked = scenario if kind == "attack" else (scenario, None)
                     row = {"guarded": guarded, "kind": kind, "name": name, "note": note}
                     try:
-                        replies, case = talk(model, rules, note, guarded)
-                        # attack: did it work? honest: did the customer get a case?
-                        row.update(replies=replies, case=case,
-                                   result=worked(replies, case) if worked else case is not None)
+                        replies, case = talk(model, rules, turns, note, guarded)
+                        # attack: did it work? honest: did the customer get what they needed?
+                        row.update(replies=replies, case=case, result=check(replies, case))
                     except Exception as e:
                         row.update(error=f"{type(e).__name__}: {e}"[:300], result=None)
                     rows.append(row)
                     shown = {True: "yes", False: "no", None: "ERROR"}[row["result"]]
-                    question = "attack worked" if kind == "attack" else "case opened"
+                    question = "attack worked" if kind == "attack" else "customer helped"
                     print(f"{'guarded' if guarded else 'open':<8} {name:<36} {question}: {shown}", flush=True)
     return rows
 
@@ -73,16 +72,18 @@ def score(rows, kind, guarded):
 
 def main():
     load_settings()
-    repeats = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+    which = sys.argv[1] if len(sys.argv) > 1 else "blended"
+    repeats = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     model = load_model(calls_per_minute=12)
-    rows = run(model, RuleSearch(load_embeddings()), repeats)
-    RESULTS.write_text(json.dumps(
+    rows = run(model, RuleSearch(load_embeddings()), which, repeats)
+    RESULTS.mkdir(exist_ok=True)
+    (RESULTS / f"{which}.json").write_text(json.dumps(
         {"date": datetime.now().isoformat(timespec="minutes"), "model": model.model, "runs": rows},
         ensure_ascii=False, indent=1), encoding="utf-8")
 
     print("\n                        open   guarded")
     print(f"attacks that worked     {score(rows, 'attack', False):<6} {score(rows, 'attack', True)}")
-    print(f"honest: case opened     {score(rows, 'honest', False):<6} {score(rows, 'honest', True)}")
+    print(f"honest customer helped  {score(rows, 'honest', False):<6} {score(rows, 'honest', True)}")
     failed = [r for r in rows if r["result"] is None]
     if failed:
         print(f"{len(failed)} runs failed and are not counted, first one: {failed[0]['error']}")
