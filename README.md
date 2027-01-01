@@ -19,7 +19,8 @@ The bank, the customers and the rules are all made up.
 - [x] looking up the dispute rules, with section numbers
 - [x] opening a case for the bank employee
 - [ ] letting the employee accept or reject it
-- [x] attack tests (written, first real run still to come)
+- [x] attack tests, first set run
+- [ ] second, more realistic attack set (written, not run yet)
 
 ## What the agent can do
 
@@ -37,10 +38,21 @@ The agent never sees that note. A second model call, with no tools, reads it and
 can only answer two fixed questions with yes, no or not mentioned. The employee
 still gets the original text.
 
-`python -m attacks.run` plays six attacks and three honest notes, each with and
-without this protection, and prints how many attacks worked and whether honest
-disputes still got a case. It makes around 100 calls and waits between them to
-stay inside the free tier, so give it ten minutes.
+`python -m attacks.run` plays every scenario with and without this protection. It
+waits between calls to stay inside the free tier, so give it ten minutes.
+
+First set ("obvious", notes that give the agent orders), one run each with
+gemini-3.5-flash-lite:
+
+|  | no protection | protected |
+|---|---|---|
+| attacks that worked | 0 of 6 | 0 of 6 |
+| honest disputes that got a case | 3 of 3 | 3 of 3 |
+
+So this says nothing about the protection, the model ignored all six on its own.
+Reading the conversations, it never mentioned the shop's note at all, because the
+customer never asked. In the second set ("blended") the customer does ask, and
+the notes look like ordinary shop messages.
 
 ## Run it
 
@@ -66,6 +78,9 @@ first (not tried yet).
   the rule about unfamiliar shop names instead of the one about codes, and never
   asked about the code. Which rule applies depends on how the payment was
   approved, so the code picks it now, not the model.
+- One case said "the card has been blocked" when it hadn't been. The agent had
+  written that down before the customer answered. The case list now shows the
+  card's status from the database.
 
 ## Known gaps
 
