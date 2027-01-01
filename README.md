@@ -16,13 +16,15 @@ The bank, the customers and the rules are all made up.
 - [x] fake bank database
 - [x] evidence checks and a first opinion (plain Python, no LLM)
 - [x] agent that talks to the customer (terminal only)
-- [ ] looking up the dispute rules, with sources
-- [ ] approval step for the bank employee
+- [x] looking up the dispute rules, with section numbers
+- [x] opening a case for the bank employee
+- [ ] letting the employee accept or reject it
 - [ ] attack tests
 
 ## What the agent can do
 
-It can look up charges, check one, and block the card if the customer confirms.
+It can look up charges, check one, search the dispute rules, open a case, and
+block the card if the customer confirms.
 The customer id comes from the login, so the model can't ask for someone else's
 charges. It has no tool for refunds, so there is nothing to trick it into.
 
@@ -35,8 +37,16 @@ python -m pytest
 ```
 
 To chat, put `GEMINI_API_KEY=...` in a `.env` file and run `python -m agent.chat 1`.
-The number is the customer, 1 to 3. To use a local model instead, set `LLM=ollama`
-in `.env` and run `ollama pull qwen3.5:4b` first.
+The number is the customer, 1 to 3. `python -m bank.cases` shows the opened cases. To use a local model instead, set `LLM=ollama`
+in `.env` and run `ollama pull qwen3.5:4b` and `ollama pull embeddinggemma`
+first (not tried yet).
+
+## Found while trying it
+
+- In the first version the agent told the customer "a bank employee will look
+  into it" when nothing had been sent to anyone. Now there is a real case, and
+  the prompt says not to claim this before there's a case number. That's still
+  only a prompt, so it needs a test with a real model.
 
 ## Known gaps
 
