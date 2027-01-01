@@ -54,7 +54,8 @@ def make_tools(customer_id, rules, path=db.DB_PATH, read_note=None):
     @tool
     def open_case(charge_id: int, statement: str, rule_sections: list[str]) -> str:
         """Open a dispute case for a bank employee. statement: what the customer
-        said, including answers to your questions. rule_sections: numbers of any
+        said, including answers to your questions, and nothing about what you or
+        the bank did. rule_sections: numbers of any
         other rules you used. The one for this kind of payment is always added."""
         unknown = set(rule_sections) - rules.sections.keys()
         if unknown:
