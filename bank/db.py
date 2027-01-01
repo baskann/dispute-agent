@@ -1,5 +1,6 @@
 """Fake bank. Run `python -m bank.db` to (re)create data/bank.db."""
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -67,6 +68,10 @@ def connect(path=DB_PATH):
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")  # off by default in sqlite
     return conn
+
+
+def opened(path=DB_PATH):
+    return closing(connect(path))
 
 
 def build(path=DB_PATH, now=None):

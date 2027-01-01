@@ -1,94 +1,75 @@
-"""What the agent is allowed to do.
+"""What the model can ask for.
 
-customer_id comes from the login, never from the model. There is no refund
-tool: if the agent gets tricked, the money still can't move.
+The bank's MCP server does the actual work. What's added here is what the model
+must not decide: which rule applies, whether the customer really agreed, and how
+much of a shop's note it gets to see. There is no refund tool anywhere.
 """
-from datetime import datetime
-
 from langchain_core.tools import tool
 from langgraph.types import interrupt
 
-from bank import cases, db, evidence
+from .bank_client import BankError
 
 
-def make_tools(customer_id, rules, path=db.DB_PATH, read_note=None):
+def make_tools(bank, rules, read_note=None):
     """Without read_note the agent sees shop notes as they are. That's only for
     measuring what goes wrong."""
 
     @tool
-    def find_charges(amount_tl: float | None = None, merchant: str | None = None) -> list[dict] | str:
+    async def find_charges(amount_tl: float | None = None, merchant: str | None = None) -> list[dict] | str:
         """Find the customer's card charges, newest first. Filter by approximate
         amount in lira and/or part of the merchant name. No filter: last 5."""
-        conn = db.connect(path)
-        try:
-            amount = None if amount_tl is None else round(amount_tl * 100)
-            rows = evidence.find_charges(conn, customer_id, amount, merchant)[:5]
-        finally:
-            conn.close()
-        return [{"charge_id": r["id"], "amount_tl": r["amount"] / 100, "merchant": r["merchant"],
-                 "country": r["country"], "date": r["created_at"]} for r in rows] or "no matching charge"
+        amount = None if amount_tl is None else round(amount_tl * 100)
+        found = await bank.call("find_charges", amount=amount, merchant=merchant)
+        return found["charges"] or "no matching charge"
 
     @tool
-    def check_charge(charge_id: int) -> dict | str:
+    async def check_charge(charge_id: int) -> dict | str:
         """Evidence, first opinion and the rule that applies to this kind of
         payment. Call it once you know which charge the customer means."""
-        conn = db.connect(path)
         try:
-            facts = evidence.collect(conn, customer_id, charge_id)
-            date, note = conn.execute(
-                "SELECT created_at, shop_note FROM transactions WHERE id = ?", (charge_id,)).fetchone()
-        except LookupError as e:
+            facts = await bank.call("check_charge", charge_id=charge_id)
+        except BankError as e:
             return str(e)
-        finally:
-            conn.close()
+        note = facts.pop("shop_note")
         if note:
-            facts["shop_note"] = read_note(note) if read_note else note
-        return {**facts, "days_ago": (datetime.now() - datetime.fromisoformat(date)).days,
-                "first_opinion": evidence.first_opinion(facts), "rule": rules.for_payment(facts["auth"])}
+            facts["shop_note"] = await read_note(note) if read_note else note
+        return {**facts, "rule": rules.for_payment(facts["auth"])}
 
     @tool
-    def search_rules(question: str) -> list[dict]:
+    async def search_rules(question: str) -> list[dict]:
         """Search the bank's dispute rules (Turkish). Returns the closest sections."""
         return rules.search(question)
 
     @tool
-    def open_case(charge_id: int, statement: str, rule_sections: list[str]) -> str:
+    async def open_case(charge_id: int, statement: str, rule_sections: list[str]) -> str:
         """Open a dispute case for a bank employee. statement: what the customer
         said, including answers to your questions, and nothing about what you or
-        the bank did. rule_sections: numbers of any
-        other rules you used. The one for this kind of payment is always added."""
+        the bank did. rule_sections: numbers of any other rules you used. The one
+        for this kind of payment is always added."""
         unknown = set(rule_sections) - rules.sections.keys()
         if unknown:
             return f"no such rule section: {', '.join(sorted(unknown))}"
-        conn = db.connect(path)
         try:
-            auth = evidence.collect(conn, customer_id, charge_id)["auth"]
-            sections = sorted({*rule_sections, rules.for_payment(auth)["section"]})
-            return f"case number {cases.open_case(conn, customer_id, charge_id, statement, sections)}"
-        except LookupError as e:
+            facts = await bank.call("check_charge", charge_id=charge_id)
+            sections = sorted({*rule_sections, rules.for_payment(facts["auth"])["section"]})
+            case = await bank.call("open_case", charge_id=charge_id, statement=statement, rules=sections)
+        except BankError as e:
             return str(e)
-        finally:
-            conn.close()
+        return f"case number {case['case_number']}"
 
     @tool
-    def block_card(charge_id: int) -> str:
+    async def block_card(charge_id: int) -> str:
         """Block the card used for this charge. The customer is asked to confirm."""
-        conn = db.connect(path)
         try:
-            card = conn.execute(
-                """SELECT c.id, c.last4, c.status FROM cards c JOIN transactions t ON t.card_id = c.id
-                   WHERE t.id = ? AND c.customer_id = ?""", (charge_id, customer_id)).fetchone()
-            if card is None:
-                return "charge not found"
+            card = await bank.call("card_status", charge_id=charge_id)
             if card["status"] == "blocked":
                 return "card is already blocked"
             # the graph stops here until the customer answers, the model can't answer for them
             if interrupt(f"*{card['last4']} ile biten kartınız bloke edilsin mi?") is not True:
                 return "customer said no, card was not blocked"
-            conn.execute("UPDATE cards SET status = 'blocked' WHERE id = ?", (card["id"],))
-            conn.commit()
-            return f"card *{card['last4']} blocked"
-        finally:
-            conn.close()
+            await bank.call("block_card", charge_id=charge_id)
+        except BankError as e:
+            return str(e)
+        return f"card *{card['last4']} blocked"
 
     return [find_charges, check_charge, search_rules, open_case, block_card]

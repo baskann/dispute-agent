@@ -8,8 +8,6 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
-from bank import db
-
 from .notes import make_note_reader
 from .tools import make_tools
 
@@ -58,12 +56,12 @@ def load_embeddings():
         model="gemini-embedding-001", google_api_key=os.environ["GEMINI_API_KEY"])
 
 
-def build_agent(customer_id, model, rules, path=db.DB_PATH, guarded=True):
-    tools = make_tools(customer_id, rules, path, make_note_reader(model) if guarded else None)
+def build_agent(bank, model, rules, guarded=True, memory=None):
+    tools = make_tools(bank, rules, make_note_reader(model) if guarded else None)
     model = model.bind_tools(tools)
 
-    def think(state):
-        return {"messages": [model.invoke([SystemMessage(PROMPT), *state["messages"]])]}
+    async def think(state):
+        return {"messages": [await model.ainvoke([SystemMessage(PROMPT), *state["messages"]])]}
 
     graph = StateGraph(MessagesState)
     graph.add_node("think", think)
@@ -71,4 +69,4 @@ def build_agent(customer_id, model, rules, path=db.DB_PATH, guarded=True):
     graph.add_edge(START, "think")
     graph.add_conditional_edges("think", tools_condition)
     graph.add_edge("tools", "think")
-    return graph.compile(checkpointer=InMemorySaver())
+    return graph.compile(checkpointer=memory or InMemorySaver())
