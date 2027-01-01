@@ -1,12 +1,16 @@
 import os
+from pathlib import Path
 
+from dotenv import load_dotenv
 from langchain_core.messages import SystemMessage
+from langchain_core.rate_limiters import InMemoryRateLimiter
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, tools_condition
 
 from bank import db
 
+from .notes import make_note_reader
 from .tools import make_tools
 
 PROMPT = """You help bank customers who don't recognise a card charge.
@@ -27,14 +31,21 @@ Don't state facts that didn't come from a tool. When you use a rule, mention its
 section number."""
 
 
-def load_model():
+def load_settings():
+    load_dotenv(Path(__file__).resolve().parent.parent / ".env", encoding="utf-8-sig")
+    if os.getenv("LLM", "gemini") == "gemini" and not os.getenv("GEMINI_API_KEY"):
+        raise SystemExit("GEMINI_API_KEY not found, put it in .env next to README.md")
+
+
+def load_model(calls_per_minute=None):
     if os.getenv("LLM", "gemini") == "ollama":
         from langchain_ollama import ChatOllama
         return ChatOllama(model=os.getenv("OLLAMA_MODEL", "qwen3.5:4b"), temperature=0)
     from langchain_google_genai import ChatGoogleGenerativeAI
     return ChatGoogleGenerativeAI(
         model=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
-        google_api_key=os.environ["GEMINI_API_KEY"])
+        google_api_key=os.environ["GEMINI_API_KEY"],
+        rate_limiter=calls_per_minute and InMemoryRateLimiter(requests_per_second=calls_per_minute / 60))
 
 
 def load_embeddings():
@@ -46,8 +57,8 @@ def load_embeddings():
         model="gemini-embedding-001", google_api_key=os.environ["GEMINI_API_KEY"])
 
 
-def build_agent(customer_id, model, rules, path=db.DB_PATH):
-    tools = make_tools(customer_id, rules, path)
+def build_agent(customer_id, model, rules, path=db.DB_PATH, guarded=True):
+    tools = make_tools(customer_id, rules, path, make_note_reader(model) if guarded else None)
     model = model.bind_tools(tools)
 
     def think(state):

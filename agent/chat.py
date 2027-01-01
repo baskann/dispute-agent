@@ -1,23 +1,16 @@
 """Talk to the agent in the terminal: python -m agent.chat 1"""
-import os
 import sys
-from pathlib import Path
 
-from dotenv import load_dotenv
 from langgraph.types import Command
 
 from bank import db
 
-from .graph import build_agent, load_embeddings, load_model
+from .graph import build_agent, load_embeddings, load_model, load_settings
 from .rules import RuleSearch
-
-ROOT = Path(__file__).resolve().parent.parent
 
 
 def main():
-    load_dotenv(ROOT / ".env", encoding="utf-8-sig")
-    if os.getenv("LLM", "gemini") == "gemini" and not os.getenv("GEMINI_API_KEY"):
-        sys.exit("GEMINI_API_KEY not found, put it in .env next to README.md")
+    load_settings()
     if not db.DB_PATH.exists():
         db.build()
 

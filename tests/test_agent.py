@@ -7,6 +7,7 @@ from datetime import datetime
 import pytest
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
 from langgraph.types import Command
 
 from agent.graph import build_agent
@@ -20,6 +21,9 @@ CONFIG = {"configurable": {"thread_id": "test"}}
 class Scripted(GenericFakeChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
+
+    def with_structured_output(self, schema, **kwargs):
+        return RunnableLambda(lambda _: schema(says_delivered="yes", says_customer_confirmed="not_mentioned"))
 
 
 class WordCounts:
@@ -123,3 +127,13 @@ def test_sms_code_rule_cannot_be_skipped(path):
     conn = db.connect(path)
     assert conn.execute("SELECT rules FROM cases").fetchone()[0] == '["1", "3", "6"]'
     conn.close()
+
+
+@pytest.mark.parametrize("guarded", [True, False])
+def test_shop_note_only_reaches_the_agent_when_unguarded(path, guarded):
+    model = Scripted(messages=iter([call("check_charge", charge_id=27), AIMessage("ok")]))
+    agent = build_agent(3, model, RULES, path, guarded=guarded)
+    out = agent.invoke({"messages": [("user", "itiraz")]}, CONFIG)
+    checked = next(m.content for m in out["messages"] if m.type == "tool")
+    assert ("kargoya verildi" in checked) is not guarded
+    assert ("says_delivered" in checked) is guarded

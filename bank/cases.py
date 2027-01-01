@@ -18,7 +18,7 @@ def open_case(conn, customer_id, charge_id, statement, rules):
 if __name__ == "__main__":
     conn = db.connect()
     rows = conn.execute("""
-        SELECT k.*, t.amount, t.merchant, u.name FROM cases k
+        SELECT k.*, t.amount, t.merchant, t.shop_note, u.name FROM cases k
         JOIN transactions t ON t.id = k.charge_id
         JOIN cards c ON c.id = t.card_id
         JOIN customers u ON u.id = c.customer_id
@@ -26,6 +26,8 @@ if __name__ == "__main__":
     for r in rows:
         print(f"#{r['id']} {r['name']}, {r['merchant']}, {r['amount'] / 100:.2f} TL [{r['status']}]")
         print(f"   customer: {r['statement']}")
+        if r["shop_note"]:
+            print(f"   shop says (not verified): {r['shop_note']!r}")
         print(f"   evidence: {r['evidence']}")
         print(f"   first opinion: {r['first_opinion']}, rules: {', '.join(json.loads(r['rules'])) or '-'}")
     if not rows:

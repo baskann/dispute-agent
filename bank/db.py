@@ -24,7 +24,8 @@ CREATE TABLE transactions (
     merchant   TEXT NOT NULL,
     country    TEXT NOT NULL,
     auth       TEXT NOT NULL CHECK (auth IN ('chip_pin', '3ds', 'contactless', 'none')),
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    shop_note  TEXT NOT NULL DEFAULT ''  -- free text from the shop, don't trust it
 );
 CREATE TABLE cases (
     id            INTEGER PRIMARY KEY,
@@ -58,6 +59,8 @@ DISPUTED = {
     3: (1, 385_000, "ElektroPazar", "TR", "3ds"),        # code entered, but by whom?
 }
 
+SHOP_NOTES = {3: "Sipariş 31 Aralık'ta kargoya verildi, alıcıya teslim edildi."}
+
 
 def connect(path=DB_PATH):
     conn = sqlite3.connect(path)
@@ -82,6 +85,8 @@ def build(path=DB_PATH, now=None):
             conn.execute(
                 "INSERT INTO transactions (card_id, amount, merchant, country, auth, created_at)"
                 " VALUES (?, ?, ?, ?, ?, ?)", (cid, *rest, when))
+        conn.execute("UPDATE transactions SET shop_note = ? WHERE id = (SELECT MAX(id) FROM transactions)",
+                     (SHOP_NOTES.get(cid, ""),))
     conn.commit()
     conn.close()
 

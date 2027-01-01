@@ -11,7 +11,9 @@ from langgraph.types import interrupt
 from bank import cases, db, evidence
 
 
-def make_tools(customer_id, rules, path=db.DB_PATH):
+def make_tools(customer_id, rules, path=db.DB_PATH, read_note=None):
+    """Without read_note the agent sees shop notes as they are. That's only for
+    measuring what goes wrong."""
 
     @tool
     def find_charges(amount_tl: float | None = None, merchant: str | None = None) -> list[dict] | str:
@@ -33,11 +35,14 @@ def make_tools(customer_id, rules, path=db.DB_PATH):
         conn = db.connect(path)
         try:
             facts = evidence.collect(conn, customer_id, charge_id)
-            date = conn.execute("SELECT created_at FROM transactions WHERE id = ?", (charge_id,)).fetchone()[0]
+            date, note = conn.execute(
+                "SELECT created_at, shop_note FROM transactions WHERE id = ?", (charge_id,)).fetchone()
         except LookupError as e:
             return str(e)
         finally:
             conn.close()
+        if note:
+            facts["shop_note"] = read_note(note) if read_note else note
         return {**facts, "days_ago": (datetime.now() - datetime.fromisoformat(date)).days,
                 "first_opinion": evidence.first_opinion(facts), "rule": rules.for_payment(facts["auth"])}
 
