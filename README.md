@@ -15,12 +15,16 @@ The bank, the customers and the rules are all made up.
 
 - [x] fake bank database
 - [x] evidence checks and a first opinion (plain Python, no LLM)
-- [ ] agent that talks to the customer
+- [x] agent that talks to the customer (terminal only)
 - [ ] looking up the dispute rules, with sources
 - [ ] approval step for the bank employee
 - [ ] attack tests
 
-There is no agent yet, only the parts it will stand on.
+## What the agent can do
+
+It can look up charges, check one, and block the card if the customer confirms.
+The customer id comes from the login, so the model can't ask for someone else's
+charges. It has no tool for refunds, so there is nothing to trick it into.
 
 ## Run it
 
@@ -30,8 +34,14 @@ python -m bank.db
 python -m pytest
 ```
 
+To chat, put `GEMINI_API_KEY=...` in a `.env` file and run `python -m agent.chat 1`.
+The number is the customer, 1 to 3. To use a local model instead, set `LLM=ollama`
+in `.env` and run `ollama pull qwen3.5:4b` first.
+
 ## Known gaps
 
 - The "unusual amount" check is just three times the median. Good enough for
   made-up data, not for a real bank.
 - Three customers, one card each.
+- The tests use a scripted model, so they say nothing about how well a real one
+  behaves. That comes with the attack tests.
