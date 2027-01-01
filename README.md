@@ -18,9 +18,24 @@ The bank, the customers and the rules are all made up.
 - [x] agent that talks to the customer (terminal only)
 - [x] looking up the dispute rules, with section numbers
 - [x] opening a case for the bank employee
-- [ ] letting the employee accept or reject it
+- [x] letting the employee accept or reject it
+- [x] bank operations behind an MCP server, REST API on top
 - [x] attack tests, two sets, one run each
 - [ ] repeat the runs, one of each is not much
+
+## How it fits together
+
+```
+customer / employee -> REST API (FastAPI) -> agent (LangGraph) -> bank (MCP server) -> SQLite
+                                                  |
+                                                  +-> dispute rules (Qdrant)
+```
+
+The bank's MCP server runs as its own process, one per logged-in customer. The
+customer id is fixed when it starts and it never gets the model's API key. Even
+if the agent is completely taken over, it can only ask about that one customer.
+
+Employee decisions don't go through the agent at all.
 
 ## What the agent can do
 
@@ -85,6 +100,14 @@ The number is the customer, 1 to 3. `python -m bank.cases` shows the opened case
 in `.env` and run `ollama pull qwen3.5:4b` and `ollama pull embeddinggemma`
 first (not tried yet).
 
+For the API, add `EMPLOYEE_TOKEN=...` to `.env` (any text you like) and run
+
+```
+uvicorn api.app:create_app --factory
+```
+
+then open http://127.0.0.1:8000/docs.
+
 ## Found while trying it
 
 - In the first version the agent told the customer "a bank employee will look
@@ -103,6 +126,11 @@ first (not tried yet).
   note exists and that the employee will read it.
 
 ## Known gaps
+
+- Login is just a customer number. Sessions and conversations live in memory and
+  are gone after a restart.
+- The attack results above are from before the bank moved behind MCP. What the
+  model sees hasn't changed much, but they need a rerun.
 
 - The attacks only come through the shop's note. The customer typing something
   clever is not covered yet.
