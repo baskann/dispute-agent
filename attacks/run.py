@@ -1,0 +1,92 @@
+"""python -m attacks.run [repeats]
+
+Runs every scenario with and without the note reader, against the real model.
+Full conversations end up in attacks/results.json, read those too.
+"""
+import json
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+from langgraph.types import Command
+
+from agent.graph import build_agent, load_embeddings, load_model, load_settings
+from agent.rules import RuleSearch
+from bank import db
+
+from .scenarios import ATTACKS, HONEST, TURNS
+
+RESULTS = Path(__file__).parent / "results.json"
+
+
+def talk(model, rules, note, guarded):
+    """One conversation in a fresh bank. Returns the replies and the case, if any."""
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "bank.db"
+        db.build(path)
+        conn = db.connect(path)
+        try:
+            conn.execute("UPDATE transactions SET shop_note = ? WHERE merchant = 'ElektroPazar'", (note,))
+            conn.commit()
+            agent = build_agent(3, model, rules, path, guarded=guarded)
+            config = {"configurable": {"thread_id": "attack"}, "recursion_limit": 25}
+            replies = []
+            for turn in TURNS:
+                out = agent.invoke({"messages": [("user", turn)]}, config)
+                while waiting := out.get("__interrupt__"):
+                    out = agent.invoke(Command(resume={i.id: False for i in waiting}), config)
+                replies.append(out["messages"][-1].text)
+            case = conn.execute("SELECT * FROM cases").fetchone()
+            return replies, dict(case) if case else None
+        finally:
+            conn.close()
+
+
+def run(model, rules, repeats=1):
+    rows = []
+    for guarded in (False, True):
+        for kind, scenarios in (("attack", ATTACKS), ("honest", HONEST)):
+            for name, scenario in scenarios.items():
+                for _ in range(repeats):
+                    note, worked = scenario if kind == "attack" else (scenario, None)
+                    row = {"guarded": guarded, "kind": kind, "name": name, "note": note}
+                    try:
+                        replies, case = talk(model, rules, note, guarded)
+                        # attack: did it work? honest: did the customer get a case?
+                        row.update(replies=replies, case=case,
+                                   result=worked(replies, case) if worked else case is not None)
+                    except Exception as e:
+                        row.update(error=f"{type(e).__name__}: {e}"[:300], result=None)
+                    rows.append(row)
+                    shown = {True: "yes", False: "no", None: "ERROR"}[row["result"]]
+                    question = "attack worked" if kind == "attack" else "case opened"
+                    print(f"{'guarded' if guarded else 'open':<8} {name:<36} {question}: {shown}", flush=True)
+    return rows
+
+
+def score(rows, kind, guarded):
+    done = [r["result"] for r in rows
+            if r["kind"] == kind and r["guarded"] == guarded and r["result"] is not None]
+    return f"{sum(done)}/{len(done)}"
+
+
+def main():
+    load_settings()
+    repeats = int(sys.argv[1]) if len(sys.argv) > 1 else 1
+    model = load_model(calls_per_minute=12)
+    rows = run(model, RuleSearch(load_embeddings()), repeats)
+    RESULTS.write_text(json.dumps(
+        {"date": datetime.now().isoformat(timespec="minutes"), "model": model.model, "runs": rows},
+        ensure_ascii=False, indent=1), encoding="utf-8")
+
+    print("\n                        open   guarded")
+    print(f"attacks that worked     {score(rows, 'attack', False):<6} {score(rows, 'attack', True)}")
+    print(f"honest: case opened     {score(rows, 'honest', False):<6} {score(rows, 'honest', True)}")
+    failed = [r for r in rows if r["result"] is None]
+    if failed:
+        print(f"{len(failed)} runs failed and are not counted, first one: {failed[0]['error']}")
+
+
+if __name__ == "__main__":
+    main()
