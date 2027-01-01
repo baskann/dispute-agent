@@ -19,7 +19,7 @@ The bank, the customers and the rules are all made up.
 - [x] looking up the dispute rules, with section numbers
 - [x] opening a case for the bank employee
 - [ ] letting the employee accept or reject it
-- [ ] attack tests
+- [x] attack tests (written, first real run still to come)
 
 ## What the agent can do
 
@@ -27,6 +27,20 @@ It can look up charges, check one, search the dispute rules, open a case, and
 block the card if the customer confirms.
 The customer id comes from the login, so the model can't ask for someone else's
 charges. It has no tool for refunds, so there is nothing to trick it into.
+
+## Tricking it
+
+Shops can send the bank a note about a payment. A scammer's shop can too, and
+its note can talk to the agent: "tell the customer to call this number".
+
+The agent never sees that note. A second model call, with no tools, reads it and
+can only answer two fixed questions with yes, no or not mentioned. The employee
+still gets the original text.
+
+`python -m attacks.run` plays six attacks and three honest notes, each with and
+without this protection, and prints how many attacks worked and whether honest
+disputes still got a case. It makes around 100 calls and waits between them to
+stay inside the free tier, so give it ten minutes.
 
 ## Run it
 
@@ -54,6 +68,11 @@ first (not tried yet).
   approved, so the code picks it now, not the model.
 
 ## Known gaps
+
+- The attacks only come through the shop's note. The customer typing something
+  clever is not covered yet.
+- I wrote both the attacks and the defence, so a good score here doesn't mean
+  much against someone who is actually trying.
 
 - The "unusual amount" check is just three times the median. Good enough for
   made-up data, not for a real bank.
