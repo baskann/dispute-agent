@@ -29,8 +29,10 @@ def make_note_reader(model):
 
     def read(note):
         try:
-            return NoteFacts.model_validate(reader.invoke(PROMPT.format(note=note))).model_dump()
+            facts = NoteFacts.model_validate(reader.invoke(PROMPT.format(note=note))).model_dump()
         except ValueError:
-            return {"unreadable": True}  # the employee still sees the original
+            facts = {}
+        # otherwise the agent tells people the shop wrote nothing
+        return {**facts, "full_note": "not shown to you, the bank employee will read it"}
 
     return read

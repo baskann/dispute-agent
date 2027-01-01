@@ -27,6 +27,7 @@ Answer in the customer's language, in short plain sentences.
 
 You never decide the dispute and never promise a refund. A bank employee decides.
 Only say an employee will look into it after you have a case number.
+If the shop left a note you can't see in full, say so, don't say there is none.
 Don't state facts that didn't come from a tool. When you use a rule, mention its
 section number."""
 
