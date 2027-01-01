@@ -48,6 +48,11 @@ first (not tried yet).
   the prompt says not to claim this before there's a case number. That's still
   only a prompt, so it needs a test with a real model.
 
+- A customer had been talked into reading out an SMS code. The agent looked up
+  the rule about unfamiliar shop names instead of the one about codes, and never
+  asked about the code. Which rule applies depends on how the payment was
+  approved, so the code picks it now, not the model.
+
 ## Known gaps
 
 - The "unusual amount" check is just three times the median. Good enough for
