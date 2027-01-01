@@ -3,7 +3,7 @@ from datetime import datetime
 import pytest
 
 from bank import db
-from bank.cases import open_case
+from bank.cases import decide, open_case
 
 
 @pytest.fixture
@@ -27,3 +27,11 @@ def test_same_charge_same_case(conn):
 def test_no_case_on_someone_elses_charge(conn):
     with pytest.raises(LookupError):
         open_case(conn, 1, 18, "not me", [])
+
+
+def test_a_case_is_decided_once(conn):
+    number = open_case(conn, 1, 9, "not me", ["4"])
+    assert decide(conn, number, "accepted")
+    assert not decide(conn, number, "rejected")
+    assert not decide(conn, 99, "accepted")
+    assert conn.execute("SELECT status FROM cases").fetchone()[0] == "accepted"
